@@ -47,6 +47,16 @@ defmodule NotifierTest do
       assert_received {:test_channel, %{title: "t"}}
     end
 
+    test "string and atom names for the same channel deliver once" do
+      stub_http(&ok_responses/2)
+
+      assert {:ok, [telegram: :ok]} =
+               Notifier.notify(:info, "t", "b", mode: :sync, channels: ["telegram", :telegram])
+
+      assert_received {:request, :telegram, _, _}
+      refute_received {:request, :telegram, _, _}
+    end
+
     test "unknown channels are skipped with a warning" do
       log =
         capture_log(fn ->
