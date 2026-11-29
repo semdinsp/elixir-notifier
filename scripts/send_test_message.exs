@@ -113,8 +113,15 @@ defmodule Notifier.SendTestMessage do
 
   # System.halt/1 exits immediately and can drop queued Logger output (e.g. the
   # "not configured; skipping" warnings). System.stop/1 shuts down cleanly but
-  # is asynchronous, so block until the VM exits.
+  # is asynchronous, so block until the VM exits. If an application hangs
+  # during shutdown, force the exit after 5 seconds so callers (cron, CI)
+  # always get a status back.
   defp stop(status) do
+    spawn(fn ->
+      Process.sleep(5_000)
+      System.halt(status)
+    end)
+
     System.stop(status)
     Process.sleep(:infinity)
   end
