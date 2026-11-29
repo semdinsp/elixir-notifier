@@ -6,7 +6,8 @@
 #
 # PUSHOVER_TOKEN / PUSHOVER_USER are optional. When set, :warning and
 # :critical also go to Pushover (critical = emergency priority, which repeats
-# until acknowledged). Exits non-zero if any channel fails.
+# until acknowledged). Exits non-zero if any channel fails or the route
+# names an unknown channel.
 
 defmodule Notifier.SendTestMessage do
   @env %{
@@ -46,25 +47,54 @@ defmodule Notifier.SendTestMessage do
         url: "https://github.com/semdinsp/elixir-notifier"
       )
 
-    if results == [], do: fail("No channels were configured for #{level}; nothing sent.")
-
     for {channel, result} <- results do
       IO.puts("  #{channel}: #{if result == :ok, do: "ok", else: inspect(result)}")
     end
 
-    # notify/4 silently omits unconfigured channels, so report them here.
-    sent = Enum.map(results, fn {channel, _} -> channel end)
+    skipped = skipped(level, results)
 
-    for channel <- Map.get(Notifier.routes(), level, []) -- sent do
-      IO.puts("  #{channel}: skipped (not configured)")
+    for {channel, reason} <- skipped do
+      IO.puts("  #{channel}: skipped (#{reason})")
     end
 
-    if Enum.all?(results, fn {_, result} -> result == :ok end) do
-      IO.puts("Done. Check your phone.")
-    else
-      fail("One or more channels failed (see above).")
+    cond do
+      results == [] ->
+        fail("No channels were configured for #{level}; nothing sent.")
+
+      Enum.any?(skipped, fn {_, reason} -> reason == "unknown channel" end) ->
+        fail("The #{level} route names an unknown channel; check config :notifier, :routes.")
+
+      Enum.all?(results, fn {_, result} -> result == :ok end) ->
+        IO.puts("Done. Check your phone.")
+        stop(0)
+
+      true ->
+        fail("One or more channels failed (see above).")
     end
   end
+
+  # notify/4 silently omits routed channels it didn't deliver to. Resolve the
+  # route the same way it does (string names, duplicates) so a channel that
+  # was sent is never reported as skipped.
+  defp skipped(level, results) do
+    sent = Enum.map(results, fn {channel, _} -> channel end)
+
+    Notifier.routes()
+    |> Map.get(level, [])
+    |> Enum.map(fn name ->
+      case Notifier.lookup_channel(name) do
+        {:ok, key, _mod} -> {key, "not configured"}
+        {:cancel, _} -> {label(name), "unknown channel"}
+      end
+    end)
+    |> Enum.uniq()
+    |> Enum.reject(fn {channel, _} -> channel in sent end)
+  end
+
+  # Route entries come from config and may not be printable (e.g. a tuple);
+  # atoms and strings for the same name collapse to one label.
+  defp label(name) when is_atom(name) or is_binary(name), do: to_string(name)
+  defp label(name), do: inspect(name)
 
   defp parse_level([]), do: :info
 
@@ -98,8 +128,15 @@ defmodule Notifier.SendTestMessage do
 
   # System.halt/1 exits immediately and can drop queued Logger output (e.g. the
   # "not configured; skipping" warnings). System.stop/1 shuts down cleanly but
-  # is asynchronous, so block until the VM exits.
+  # is asynchronous, so block until the VM exits. If an application hangs
+  # during shutdown, force the exit after 5 seconds so callers (cron, CI)
+  # always get a status back.
   defp stop(status) do
+    spawn(fn ->
+      Process.sleep(5_000)
+      System.halt(status)
+    end)
+
     System.stop(status)
     Process.sleep(:infinity)
   end
