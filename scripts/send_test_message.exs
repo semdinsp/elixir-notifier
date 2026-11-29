@@ -46,24 +46,39 @@ defmodule Notifier.SendTestMessage do
         url: "https://github.com/semdinsp/elixir-notifier"
       )
 
-    if results == [], do: fail("No channels were configured for #{level}; nothing sent.")
-
     for {channel, result} <- results do
       IO.puts("  #{channel}: #{if result == :ok, do: "ok", else: inspect(result)}")
     end
 
-    # notify/4 silently omits unconfigured channels, so report them here.
-    sent = Enum.map(results, fn {channel, _} -> channel end)
-
-    for channel <- Map.get(Notifier.routes(), level, []) -- sent do
-      IO.puts("  #{channel}: skipped (not configured)")
+    for {channel, reason} <- skipped(level, results) do
+      IO.puts("  #{channel}: skipped (#{reason})")
     end
+
+    if results == [], do: fail("No channels were configured for #{level}; nothing sent.")
 
     if Enum.all?(results, fn {_, result} -> result == :ok end) do
       IO.puts("Done. Check your phone.")
     else
       fail("One or more channels failed (see above).")
     end
+  end
+
+  # notify/4 silently omits routed channels it didn't deliver to. Resolve the
+  # route the same way it does (string names, duplicates) so a channel that
+  # was sent is never reported as skipped.
+  defp skipped(level, results) do
+    sent = Enum.map(results, fn {channel, _} -> channel end)
+
+    Notifier.routes()
+    |> Map.get(level, [])
+    |> Enum.map(fn name ->
+      case Notifier.lookup_channel(name) do
+        {:ok, key, _mod} -> {key, "not configured"}
+        {:cancel, _} -> {name, "unknown channel"}
+      end
+    end)
+    |> Enum.uniq()
+    |> Enum.reject(fn {channel, _} -> channel in sent end)
   end
 
   defp parse_level([]), do: :info
