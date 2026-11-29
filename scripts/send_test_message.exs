@@ -52,6 +52,13 @@ defmodule Notifier.SendTestMessage do
       IO.puts("  #{channel}: #{if result == :ok, do: "ok", else: inspect(result)}")
     end
 
+    # notify/4 silently omits unconfigured channels, so report them here.
+    sent = Enum.map(results, fn {channel, _} -> channel end)
+
+    for channel <- Map.get(Notifier.routes(), level, []) -- sent do
+      IO.puts("  #{channel}: skipped (not configured)")
+    end
+
     if Enum.all?(results, fn {_, result} -> result == :ok end) do
       IO.puts("Done. Check your phone.")
     else
