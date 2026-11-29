@@ -158,7 +158,6 @@ defmodule Notifier do
   defp resolve_channels(level, opts) do
     opts
     |> Keyword.get_lazy(:channels, fn -> Map.get(routes(), level, []) end)
-    |> Enum.uniq()
     |> Enum.flat_map(fn name ->
       with {:ok, key, mod} <- lookup_channel(name),
            true <- configured?(mod) do
@@ -173,6 +172,8 @@ defmodule Notifier do
           []
       end
     end)
+    # Dedupe after lookup so "telegram" and :telegram resolve to one delivery.
+    |> Enum.uniq()
   end
 
   defp configured?(mod) do
