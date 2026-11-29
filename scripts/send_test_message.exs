@@ -6,7 +6,8 @@
 #
 # PUSHOVER_TOKEN / PUSHOVER_USER are optional. When set, :warning and
 # :critical also go to Pushover (critical = emergency priority, which repeats
-# until acknowledged). Exits non-zero if any channel fails.
+# until acknowledged). Exits non-zero if any channel fails or the route
+# names an unknown channel.
 
 defmodule Notifier.SendTestMessage do
   @env %{
@@ -50,16 +51,25 @@ defmodule Notifier.SendTestMessage do
       IO.puts("  #{channel}: #{if result == :ok, do: "ok", else: inspect(result)}")
     end
 
-    for {channel, reason} <- skipped(level, results) do
+    skipped = skipped(level, results)
+
+    for {channel, reason} <- skipped do
       IO.puts("  #{channel}: skipped (#{reason})")
     end
 
-    if results == [], do: fail("No channels were configured for #{level}; nothing sent.")
+    cond do
+      results == [] ->
+        fail("No channels were configured for #{level}; nothing sent.")
 
-    if Enum.all?(results, fn {_, result} -> result == :ok end) do
-      IO.puts("Done. Check your phone.")
-    else
-      fail("One or more channels failed (see above).")
+      Enum.any?(skipped, fn {_, reason} -> reason == "unknown channel" end) ->
+        fail("The #{level} route names an unknown channel; check config :notifier, :routes.")
+
+      Enum.all?(results, fn {_, result} -> result == :ok end) ->
+        IO.puts("Done. Check your phone.")
+        stop(0)
+
+      true ->
+        fail("One or more channels failed (see above).")
     end
   end
 
@@ -74,12 +84,17 @@ defmodule Notifier.SendTestMessage do
     |> Enum.map(fn name ->
       case Notifier.lookup_channel(name) do
         {:ok, key, _mod} -> {key, "not configured"}
-        {:cancel, _} -> {name, "unknown channel"}
+        {:cancel, _} -> {label(name), "unknown channel"}
       end
     end)
     |> Enum.uniq()
     |> Enum.reject(fn {channel, _} -> channel in sent end)
   end
+
+  # Route entries come from config and may not be printable (e.g. a tuple);
+  # atoms and strings for the same name collapse to one label.
+  defp label(name) when is_atom(name) or is_binary(name), do: to_string(name)
+  defp label(name), do: inspect(name)
 
   defp parse_level([]), do: :info
 
