@@ -79,7 +79,7 @@ defmodule Notifier.SendTestMessage do
 
   defp fail(message) do
     IO.puts(:stderr, "error: " <> message)
-    System.halt(1)
+    stop(1)
   end
 
   defp abort(message) do
@@ -93,7 +93,15 @@ defmodule Notifier.SendTestMessage do
       mix run scripts/send_test_message.exs [info|warning|critical]
     """)
 
-    System.halt(1)
+    stop(1)
+  end
+
+  # System.halt/1 exits immediately and can drop queued Logger output (e.g. the
+  # "not configured; skipping" warnings). System.stop/1 shuts down cleanly but
+  # is asynchronous, so block until the VM exits.
+  defp stop(status) do
+    System.stop(status)
+    Process.sleep(:infinity)
   end
 end
 
